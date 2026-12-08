@@ -146,7 +146,7 @@ docker compose up -d   # http://localhost:5678
 ```
 
 1. In n8n: **Import from file** → `n8n/lendloop-error-workflow.json`, then `n8n/lendloop-workflow.json`.
-2. Open the main workflow → **Settings → Error workflow** → *LendLoop – Error handler*. Activate both.
+2. Open the main workflow → **Settings → Error workflow** → *LendLoop – Error handler*, then **Publish** it (n8n 2.x). Check that the *Convex loan event* node's production URL ends in `/webhook/lendloop-events`.
 3. Convex cloud cannot reach `localhost`, so start the bundled tunnel (`docker compose --profile tunnel up -d`), read its URL with `docker compose logs tunnel` (look for `https://….trycloudflare.com`) and tell Convex where to send events:
    ```bash
    npx convex env set N8N_WEBHOOK_SECRET <same value as .env>
