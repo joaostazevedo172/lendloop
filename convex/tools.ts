@@ -2,21 +2,22 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import { audit } from "./lib/audit";
-import { assertOwner, getOptionalUser, requireUser } from "./lib/auth";
+import { assertOwner, requireUser } from "./lib/auth";
 import { BLOCKING_STATUSES, LIMITS } from "./lib/domain";
 import { fail } from "./lib/errors";
-import { categoryValidator } from "./schema";
+import { categoryValidator, conditionValidator } from "./schema";
 
 /**
- * Public projection of a tool. This is the ONLY shape catalogue queries
- * return: owner first name + approximate region, never email, phone,
- * exact address or pickup instructions.
+ * Signed-in projection of a tool: owner first name + approximate region,
+ * never email, phone, exact address or pickup instructions. Visitors get an
+ * even smaller shape from `publicList` (name + category only).
  */
 export type PublicTool = {
   _id: Id<"tools">;
   title: string;
   description: string;
   category: Doc<"tools">["category"];
+  condition: Doc<"tools">["condition"] | null;
   imageUrl: string | null;
   status: Doc<"tools">["status"];
   maxLoanDays: number;
@@ -32,6 +33,7 @@ async function toPublic(ctx: QueryCtx, tool: Doc<"tools">, viewerId: Id<"users">
     title: tool.title,
     description: tool.description,
     category: tool.category,
+    condition: tool.condition ?? null,
     imageUrl: tool.imageUrl ?? null,
     status: tool.status,
     maxLoanDays: tool.maxLoanDays,
@@ -43,44 +45,64 @@ async function toPublic(ctx: QueryCtx, tool: Doc<"tools">, viewerId: Id<"users">
 
 const visible = (t: Doc<"tools">) => !t.suspended && t.removedAt === undefined;
 
-/** Neighbourhood catalogue. Readable by visitors; data-minimised projection. */
-export const catalog = query({
-  args: {
-    search: v.optional(v.string()),
-    category: v.optional(categoryValidator),
-  },
+async function findVisible(
+  ctx: QueryCtx,
+  search: string | undefined,
+  category: Doc<"tools">["category"] | undefined,
+): Promise<Doc<"tools">[]> {
+  const term = search?.trim().slice(0, 80);
+  let tools: Doc<"tools">[];
+  if (term) {
+    tools = await ctx.db
+      .query("tools")
+      .withSearchIndex("search_title", (q) => {
+        const base = q.search("title", term).eq("suspended", false);
+        return category ? base.eq("category", category) : base;
+      })
+      .take(50);
+  } else {
+    tools = await ctx.db
+      .query("tools")
+      .withIndex("by_suspended_category", (q) =>
+        category ? q.eq("suspended", false).eq("category", category) : q.eq("suspended", false),
+      )
+      .order("desc")
+      .take(100);
+  }
+  return tools.filter(visible);
+}
+
+const filterArgs = { search: v.optional(v.string()), category: v.optional(categoryValidator) };
+
+/**
+ * Public page for visitors: name and category ONLY (brief: "no owner
+ * details"). Owner, region, status and description never leave the server.
+ */
+export const publicList = query({
+  args: filterArgs,
   handler: async (ctx, { search, category }) => {
-    const viewer = await getOptionalUser(ctx);
-    const term = search?.trim().slice(0, 80);
-    let tools: Doc<"tools">[];
-    if (term) {
-      tools = await ctx.db
-        .query("tools")
-        .withSearchIndex("search_title", (q) => {
-          const base = q.search("title", term).eq("suspended", false);
-          return category ? base.eq("category", category) : base;
-        })
-        .take(50);
-    } else {
-      tools = await ctx.db
-        .query("tools")
-        .withIndex("by_suspended_category", (q) =>
-          category ? q.eq("suspended", false).eq("category", category) : q.eq("suspended", false),
-        )
-        .order("desc")
-        .take(100);
-    }
-    return await Promise.all(tools.filter(visible).map((t) => toPublic(ctx, t, viewer?._id ?? null)));
+    const tools = await findVisible(ctx, search, category);
+    return tools.map((t) => ({ _id: t._id, name: t.title, category: t.category }));
+  },
+});
+
+/** Signed-in catalogue with availability, owner first name and area. */
+export const catalog = query({
+  args: filterArgs,
+  handler: async (ctx, { search, category }) => {
+    const viewer = await requireUser(ctx);
+    const tools = await findVisible(ctx, search, category);
+    return await Promise.all(tools.map((t) => toPublic(ctx, t, viewer._id)));
   },
 });
 
 export const get = query({
   args: { toolId: v.id("tools") },
   handler: async (ctx, { toolId }) => {
-    const viewer = await getOptionalUser(ctx);
+    const viewer = await requireUser(ctx);
     const tool = await ctx.db.get(toolId);
     if (!tool || !visible(tool)) return null;
-    return await toPublic(ctx, tool, viewer?._id ?? null);
+    return await toPublic(ctx, tool, viewer._id);
   },
 });
 
@@ -102,6 +124,7 @@ const toolInput = {
   title: v.string(),
   description: v.string(),
   category: categoryValidator,
+  condition: conditionValidator,
   imageUrl: v.optional(v.string()),
   maxLoanDays: v.number(),
   pickupInstructions: v.string(),

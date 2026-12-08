@@ -11,19 +11,20 @@ const modules = import.meta.glob(["../convex/**/*.ts", "../convex/_generated/*.j
 const ANA = { subject: "user_ana", givenName: "Ana", email: "ana@example.com" };
 const BRUNO = { subject: "user_bruno", givenName: "Bruno", email: "bruno@example.com" };
 const CARLA = { subject: "user_carla", givenName: "Carla", email: "carla@example.com" };
-const MOD = { subject: "user_mod", givenName: "Marta", email: "mod@example.com" };
+const ADMIN = { subject: "user_admin", givenName: "Marta", email: "admin@example.com" };
 
 const tomorrow = () => new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
 const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
 
 async function setup() {
   const t = convexTest(schema, modules);
-  for (const who of [ANA, BRUNO, CARLA, MOD]) await t.withIdentity(who).mutation(api.users.ensureCurrent, {});
-  await t.mutation(internal.users.setRole, { clerkId: MOD.subject, role: "moderator" });
+  for (const who of [ANA, BRUNO, CARLA, ADMIN]) await t.withIdentity(who).mutation(api.users.ensureCurrent, {});
+  await t.mutation(internal.users.setRole, { clerkId: ADMIN.subject, role: "admin" });
   const toolId = await t.withIdentity(ANA).mutation(api.tools.create, {
     title: "Furadeira de impacto",
     description: "Com jogo de brocas",
     category: "power_tools",
+    condition: "good",
     maxLoanDays: 7,
     pickupInstructions: "Rua das Acácias, 123, apto 4",
     region: "Quadra 12",
@@ -36,12 +37,16 @@ function expectCode(promise: Promise<unknown>, code: string) {
 }
 
 describe("pure RBAC rules", () => {
-  const owner = { _id: "u1" as Id<"users">, role: "member" as const };
-  const other = { _id: "u2" as Id<"users">, role: "member" as const };
-  const mod = { _id: "u3" as Id<"users">, role: "moderator" as const };
-  it("moderator satisfies member, member never satisfies moderator", () => {
-    expect(hasRole(mod, "member")).toBe(true);
-    expect(hasRole(owner, "moderator")).toBe(false);
+  const owner = { _id: "u1" as Id<"users">, role: "user" as const };
+  const other = { _id: "u2" as Id<"users">, role: "user" as const };
+  const mod = { _id: "u3" as Id<"users">, role: "admin" as const };
+  it("admin satisfies user, user never satisfies admin", () => {
+    expect(hasRole(mod, "user")).toBe(true);
+    expect(hasRole(owner, "admin")).toBe(false);
+  });
+  it("legacy stored roles map to the new ones", () => {
+    expect(hasRole({ role: "moderator" }, "admin")).toBe(true);
+    expect(hasRole({ role: "member" }, "admin")).toBe(false);
   });
   it("canManage = owner or moderator", () => {
     const resource = { ownerId: owner._id };
@@ -66,6 +71,7 @@ describe("RBAC and ownership enforced in Convex", () => {
         title: "Hacked",
         description: "",
         category: "other",
+        condition: "worn",
         maxLoanDays: 1,
         pickupInstructions: "x",
         region: "y",
@@ -73,8 +79,8 @@ describe("RBAC and ownership enforced in Convex", () => {
       "FORBIDDEN",
     );
     await expectCode(t.withIdentity(BRUNO).mutation(api.tools.remove, { toolId }), "FORBIDDEN");
-    // Moderators moderate (suspend), they do not edit other people's listings.
-    await expectCode(t.withIdentity(MOD).mutation(api.tools.remove, { toolId }), "FORBIDDEN");
+    // Admins remove through admin.removeListing (audited); the owner-only path stays owner-only.
+    await expectCode(t.withIdentity(ADMIN).mutation(api.tools.remove, { toolId }), "FORBIDDEN");
   });
 
   it("only the owner approves; only the borrower cancels; strangers do nothing", async () => {
@@ -95,32 +101,44 @@ describe("RBAC and ownership enforced in Convex", () => {
     await t.withIdentity(ANA).mutation(api.loans.transition, { loanId: first, action: "approve" });
     await expectCode(t.withIdentity(ANA).mutation(api.loans.transition, { loanId: second, action: "approve" }), "CONFLICT");
     await expectCode(
-      t.withIdentity(MOD).mutation(api.loans.request, { toolId, startDate: inDays(2), endDate: inDays(2) }),
+      t.withIdentity(ADMIN).mutation(api.loans.request, { toolId, startDate: inDays(2), endDate: inDays(2) }),
       "CONFLICT",
     );
     // A non-overlapping window is still fine.
     await t.withIdentity(BRUNO).mutation(api.loans.request, { toolId, startDate: inDays(5), endDate: inDays(6) });
   });
 
-  it("members cannot call moderator functions", async () => {
+  it("users cannot call admin functions; admins can remove any listing", async () => {
     const { t, toolId } = await setup();
-    await expectCode(t.withIdentity(BRUNO).query(api.moderation.allLoans, {}), "FORBIDDEN");
-    await expectCode(t.withIdentity(BRUNO).query(api.moderation.auditLog, {}), "FORBIDDEN");
+    await expectCode(t.withIdentity(BRUNO).query(api.admin.allLoans, {}), "FORBIDDEN");
+    await expectCode(t.withIdentity(BRUNO).query(api.admin.auditLog, {}), "FORBIDDEN");
     await expectCode(
-      t.withIdentity(BRUNO).mutation(api.moderation.setSuspended, { toolId, suspended: true, reason: "spam" }),
+      t.withIdentity(BRUNO).mutation(api.admin.setSuspended, { toolId, suspended: true, reason: "spam" }),
       "FORBIDDEN",
     );
-    // A moderator can.
-    await t.withIdentity(MOD).mutation(api.moderation.setSuspended, { toolId, suspended: true, reason: "Anúncio impróprio" });
-    expect(await t.query(api.tools.catalog, {})).toHaveLength(0);
+    await expectCode(t.withIdentity(BRUNO).mutation(api.admin.removeListing, { toolId, reason: "spam" }), "FORBIDDEN");
+    await expectCode(t.withIdentity(BRUNO).query(api.admin.listings, {}), "FORBIDDEN");
+    // An admin can remove someone else's listing; open requests are cancelled.
+    const loanId = await t.withIdentity(BRUNO).mutation(api.loans.request, { toolId, startDate: tomorrow(), endDate: inDays(2) });
+    await t.withIdentity(ADMIN).mutation(api.admin.removeListing, { toolId, reason: "Inappropriate listing" });
+    expect(await t.query(api.tools.publicList, {})).toHaveLength(0);
+    const loan = await t.run((ctx) => ctx.db.get(loanId));
+    expect(loan?.status).toBe("cancelled");
   });
 });
 
 describe("privacy by design", () => {
-  it("the public catalogue never exposes contact data or pickup instructions", async () => {
+  it("visitors get name and category only — no owner details", async () => {
     const { t } = await setup();
-    const [tool] = await t.query(api.tools.catalog, {});
-    expect(tool).toBeDefined();
+    const [tool] = await t.query(api.tools.publicList, {});
+    expect(Object.keys(tool!).sort()).toEqual(["_id", "category", "name"]);
+    expect(tool).toMatchObject({ name: "Furadeira de impacto", category: "power_tools" });
+  });
+
+  it("the signed-in catalogue requires auth and never exposes contact data or pickup instructions", async () => {
+    const { t } = await setup();
+    await expectCode(t.query(api.tools.catalog, {}), "UNAUTHENTICATED");
+    const [tool] = await t.withIdentity(BRUNO).query(api.tools.catalog, {});
     const serialised = JSON.stringify(tool);
     expect(serialised).not.toContain("Rua das Acácias");
     expect(serialised).not.toContain("ana@example.com");
@@ -137,6 +155,26 @@ describe("privacy by design", () => {
     await t.withIdentity(ANA).mutation(api.loans.transition, { loanId, action: "approve" });
     [loan] = await t.withIdentity(BRUNO).query(api.loans.mine, {});
     expect(loan!.pickupInstructions).toBe("Rua das Acácias, 123, apto 4");
+  });
+});
+
+describe("loan flow", () => {
+  it("an approved loan can be marked returned without the optional pick-up step", async () => {
+    const { t, toolId } = await setup();
+    const loanId = await t.withIdentity(BRUNO).mutation(api.loans.request, { toolId, startDate: tomorrow(), endDate: inDays(2) });
+    await t.withIdentity(ANA).mutation(api.loans.transition, { loanId, action: "approve" });
+    expect(await t.withIdentity(ANA).mutation(api.loans.transition, { loanId, action: "return" })).toBe("returned");
+  });
+
+  it("migrates legacy roles to user/admin", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("users", { clerkId: "a", displayName: "A", role: "moderator", trustedLender: false, updatedAt: 0 });
+      await ctx.db.insert("users", { clerkId: "b", displayName: "B", role: "member", trustedLender: false, updatedAt: 0 });
+    });
+    expect(await t.mutation(internal.users.migrateRoles, {})).toEqual({ changed: 2 });
+    const roles = (await t.run((ctx) => ctx.db.query("users").collect())).map((u) => u.role).sort();
+    expect(roles).toEqual(["admin", "user"]);
   });
 });
 

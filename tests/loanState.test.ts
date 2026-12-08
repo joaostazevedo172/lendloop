@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rangesOverlap, validateLoanRange } from "../convex/lib/dates";
-import { allowedActions, nextStatus } from "../convex/lib/loanState";
+import { allowedActions, isOverdue, nextStatus, recipientFor } from "../convex/lib/loanState";
 import { pickupInstructionsFor } from "../convex/lib/privacy";
 
 describe("loan state machine", () => {
@@ -20,6 +20,8 @@ describe("loan state machine", () => {
   it("blocks invalid transitions", () => {
     expect(nextStatus("approved", "cancel", "borrower")).toEqual({ ok: false, reason: "INVALID_TRANSITION" });
     expect(nextStatus("pending", "return", "owner")).toEqual({ ok: false, reason: "INVALID_TRANSITION" });
+    expect(nextStatus("approved", "return", "owner")).toEqual({ ok: true, to: "returned" });
+    expect(nextStatus("approved", "return", "borrower")).toEqual({ ok: false, reason: "FORBIDDEN" });
     expect(nextStatus("returned", "approve", "owner")).toEqual({ ok: false, reason: "INVALID_TRANSITION" });
     expect(nextStatus("rejected", "approve", "owner")).toEqual({ ok: false, reason: "INVALID_TRANSITION" });
   });
@@ -28,6 +30,21 @@ describe("loan state machine", () => {
     expect(allowedActions("pending", "owner").sort()).toEqual(["approve", "reject"]);
     expect(allowedActions("pending", "borrower")).toEqual(["cancel"]);
     expect(allowedActions("returned", "owner")).toEqual([]);
+  });
+});
+
+describe("overdue and notification routing", () => {
+  it("treats approved and picked-up loans past their end date as overdue", () => {
+    expect(isOverdue({ status: "approved", endDate: "2026-12-01" }, "2026-12-07")).toBe(true);
+    expect(isOverdue({ status: "picked_up", endDate: "2026-12-01" }, "2026-12-07")).toBe(true);
+    expect(isOverdue({ status: "returned", endDate: "2026-12-01" }, "2026-12-07")).toBe(false);
+    expect(isOverdue({ status: "approved", endDate: "2026-12-09" }, "2026-12-07")).toBe(false);
+  });
+  it("notifies the other side of the loan", () => {
+    expect(recipientFor("loan.requested")).toBe("owner");
+    expect(recipientFor("loan.cancelled")).toBe("owner");
+    expect(recipientFor("loan.approved")).toBe("borrower");
+    expect(recipientFor("loan.returned")).toBe("borrower");
   });
 });
 

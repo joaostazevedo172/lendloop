@@ -5,7 +5,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
-import { CATEGORIES, LIMITS, type Category } from "@/convex/lib/domain";
+import { CATEGORIES, CONDITIONS, LIMITS, type Category, type Condition } from "@/convex/lib/domain";
 import { errorMessage } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
@@ -15,6 +15,7 @@ type Values = {
   title: string;
   description: string;
   category: Category;
+  condition: Condition;
   imageUrl: string;
   maxLoanDays: number;
   pickupInstructions: string;
@@ -25,6 +26,7 @@ const EMPTY: Values = {
   title: "",
   description: "",
   category: "power_tools",
+  condition: "good",
   imageUrl: "",
   maxLoanDays: 7,
   pickupInstructions: "",
@@ -47,6 +49,7 @@ export function ToolFormDialog({ tool, trigger }: { tool?: Doc<"tools">; trigger
               title: tool.title,
               description: tool.description,
               category: tool.category,
+              condition: tool.condition ?? "good",
               imageUrl: tool.imageUrl ?? "",
               maxLoanDays: tool.maxLoanDays,
               pickupInstructions: tool.pickupInstructions,
@@ -87,7 +90,7 @@ export function ToolFormDialog({ tool, trigger }: { tool?: Doc<"tools">; trigger
       <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent title={tool ? "Edit tool" : "List a tool"} description="Only the fields above the line are public.">
         <form onSubmit={submit} className="space-y-4">
-          <Field label="Title" htmlFor="title">
+          <Field label="Name" htmlFor="title">
             <Input id="title" required minLength={2} maxLength={LIMITS.titleMax} value={values.title} onChange={(e) => set("title")(e.target.value)} />
           </Field>
           <div className="grid grid-cols-2 gap-3">
@@ -113,6 +116,15 @@ export function ToolFormDialog({ tool, trigger }: { tool?: Doc<"tools">; trigger
               />
             </Field>
           </div>
+          <Field label="Condition" htmlFor="condition">
+            <Select id="condition" value={values.condition} onChange={(e) => set("condition")(e.target.value as Condition)}>
+              {CONDITIONS.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field label="Description" htmlFor="description">
             <Textarea id="description" maxLength={LIMITS.descriptionMax} value={values.description} onChange={(e) => set("description")(e.target.value)} />
           </Field>

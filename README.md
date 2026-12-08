@@ -10,8 +10,8 @@ Stack: **Next.js 16 (App Router) · TypeScript · Tailwind CSS 4 · Clerk · Con
 
 | Layer | What it does |
 |---|---|
-| **Next.js** (`app/`) | UI only. Public landing + read-only catalogue, signed-in pages, moderator dashboard. Hides buttons the user can't use, but never decides permissions. |
-| **Clerk** | Sign-in. Issues the JWT Convex verifies. `publicMetadata.role` (`member` \| `moderator`) is synced to Convex by a signed webhook. |
+| **Next.js** (`app/`) | UI only. Public landing (tool name + category only), signed-in pages, admin dashboard. Hides buttons the user can't use, but never decides permissions. |
+| **Clerk** | Sign-in. Issues the JWT Convex verifies. `publicMetadata.role` (`user` \| `admin`) is synced to Convex by a signed webhook. |
 | **Convex** (`convex/`) | Database, business rules and permissions. Every public function starts with an auth helper from `convex/lib/auth.ts`. |
 | **n8n** (`n8n/`) | Notifications and daily overdue reminders, talking to Convex through HMAC-signed webhooks in both directions. |
 
@@ -19,21 +19,21 @@ Stack: **Next.js 16 (App Router) · TypeScript · Tailwind CSS 4 · Clerk · Con
 
 ```
 app/
-  page.tsx                    public landing + read-only catalogue
+  page.tsx                    public landing + read-only list (name + category only)
   (app)/layout.tsx            session check (server) + user bootstrap
   (app)/tools                 browse, search, filter, ask to borrow, report
-  (app)/my-tools              CRUD for my listings
+  (app)/my-tools              "My listings": CRUD for my tools
   (app)/my-requests           loans I asked for (+ pickup details once approved)
-  (app)/incoming              requests on my tools: approve / decline / picked up / returned
-  (app)/moderation            moderator dashboard (server-gated)
+  (app)/incoming              requests on my tools: approve / decline / (picked up) / returned
+  (app)/admin                 admin dashboard (server-gated): all loans, remove/suspend listings, Trusted Lender, reports, audit log
 components/                   UI (shadcn-style primitives in components/ui)
 convex/
   schema.ts                   tables, indexes, shared validators
-  lib/auth.ts                 requireUser, requireRole, assertOwnerOrModerator
+  lib/auth.ts                 requireUser, requireRole, assertOwnerOrAdmin
   lib/hmac.ts                 sign / verify, constant-time compare
   lib/loanState.ts            loan state machine (pure)
   lib/privacy.ts              pickup-instruction projection (pure)
-  tools.ts loans.ts users.ts moderation.ts
+  tools.ts loans.ts users.ts admin.ts
   notifications.ts            outbound webhook (internalAction, retries)
   automation.ts               internal handlers for inbound n8n calls
   http.ts                     POST /webhooks/n8n, POST /webhooks/clerk
@@ -47,10 +47,10 @@ tests/                        Vitest (+ convex-test)
 
 | Table | Purpose |
 |---|---|
-| `users` | Clerk mirror: `clerkId`, `displayName` (first name only), private `email`, `role`, `trustedLender` |
-| `tools` | Listing + private `pickupInstructions`, approximate `region`, `status` (`available`/`borrowed`/`unavailable`), `suspended` |
+| `users` | Clerk mirror: `clerkId`, `displayName` (first name only), private `email`, `role` (`user`/`admin`), `trustedLender` |
+| `tools` | Name, category, condition, description + private `pickupInstructions`, approximate `region`, `status` (`available`/`borrowed`/`unavailable`), `suspended` |
 | `loans` | `toolId`, `ownerId` (denormalised), `borrowerId`, ISO dates, `status`, `overdueAt` |
-| `reports` | Listing reports and loan disputes, resolved by moderators |
+| `reports` | Listing reports and loan disputes, resolved by admins |
 | `auditLogs` | Append-only: actor, action, entity id — no personal data |
 | `reminders` | `idempotencyKey = loanId:dateKey` → max one reminder per loan per day |
 | `automationEvents` | What the automation did for each loan, shown on the loan card |
@@ -64,11 +64,12 @@ stateDiagram-v2
   pending --> approved: owner approves
   pending --> rejected: owner declines
   pending --> cancelled: borrower cancels
-  approved --> picked_up: owner confirms handover
-  picked_up --> returned: owner confirms return
+  approved --> picked_up: owner confirms handover (optional)
+  approved --> returned: owner marks returned
+  picked_up --> returned: owner marks returned
 ```
 
-A request or approval is refused if its dates overlap a loan that is already `approved` or `picked_up` for the same tool. `overdue` is a flag on a `picked_up` loan (set by n8n or derived from the end date), not a separate state, so the machine stays small.
+A request or approval is refused if its dates overlap a loan that is already `approved` or `picked_up` for the same tool. `overdue` is a flag on a loan that is still out (`approved` or `picked_up`) past its end date (set by n8n or derived from the date), not a separate state, so the machine stays small.
 
 ### Convex ⇄ n8n
 
@@ -132,9 +133,9 @@ Leave it running; it pushes functions and regenerates `convex/_generated` on eve
    ```bash
    npx convex env set CLERK_WEBHOOK_SECRET whsec_...
    ```
-5. **Make yourself a moderator**: in Clerk → Users → (you) → Metadata, set public metadata to `{ "role": "moderator" }`. The webhook syncs it. Without the webhook configured you can use the internal fallback:
+5. **Make yourself an admin**: in Clerk → Users → (you) → Metadata, set public metadata to `{ "role": "admin" }`. The webhook syncs it. Without the webhook configured you can use the internal fallback:
    ```bash
-   npx convex run users:setRole '{"clerkId":"user_...","role":"moderator"}'
+   npx convex run users:setRole '{"clerkId":"user_...","role":"admin"}'
    ```
 
 ### 2.3 n8n
@@ -166,7 +167,7 @@ npm run dev            # Next.js + convex dev in parallel → http://localhost:3
 ```bash
 npm run lint
 npm run typecheck      # app + Convex functions (separate tsconfig)
-npm test               # 30 tests: HMAC, state machine, RBAC, privacy, idempotency, HTTP endpoint
+npm test               # 36 tests: HMAC, state machine, RBAC, privacy, idempotency, HTTP endpoint
 ```
 
 ### 2.6 Deploy (Vercel)
@@ -185,14 +186,15 @@ Written as *what I did → why*.
 
 - **Every public query and mutation starts with `requireUser` or `requireRole`** (`convex/lib/auth.ts`). They read identity only from `ctx.auth.getUserIdentity()`, i.e. the Clerk JWT that Convex verifies against `CLERK_JWT_ISSUER_DOMAIN`. → The UI can be bypassed with a script; the server can't.
 - **No function accepts `userId` or `role` as an argument.** Loan transitions take `{ loanId, action }`; the server works out whether the caller is the owner or the borrower. → A client can't claim to be someone else.
-- **Ownership rules live next to the data**: only the owner edits/removes a tool or approves/declines/hands over; only the borrower cancels, and only while `pending` (`convex/lib/loanState.ts`). Moderators can suspend listings but cannot edit other people's tools.
-- **Roles can't be self-assigned.** `role` is written only by the Svix-verified Clerk webhook (from `publicMetadata.role`, which only Clerk's backend can change) or by an `internalMutation` run from the CLI. `users.ensureCurrent` always creates `member`.
-- **The moderator page is also gated server-side** (`app/(app)/moderation/page.tsx` → `notFound()`), but that is UX: every `moderation.*` function re-checks the role.
-- **Tests prove it** (`tests/rbac.test.ts`): strangers can't edit, approve or cancel; members get `FORBIDDEN` from moderator functions; anonymous writes get `UNAUTHENTICATED`.
+- **Ownership rules live next to the data**: a `user` creates, edits and deletes only their own listings, and acts only on loans where they are the owner or the borrower; only the borrower cancels, and only while `pending` (`convex/lib/loanState.ts`). An `admin` can remove any listing, view all loans and mark Trusted Lenders through `convex/admin.ts`, every call audited.
+- **Roles can't be self-assigned.** `role` is written only by the Svix-verified Clerk webhook (from `publicMetadata.role`, which only Clerk's backend can change) or by an `internalMutation` run from the CLI. `users.ensureCurrent` always creates `user`.
+- **The admin page is also gated server-side** (`app/(app)/admin/page.tsx` → `notFound()`), but that is UX: every `admin.*` function re-checks the role.
+- **Tests prove it** (`tests/rbac.test.ts`): strangers can't edit, approve or cancel; users get `FORBIDDEN` from admin functions; anonymous calls get `UNAUTHENTICATED`.
 
 ### 3.2 Data minimisation and the pickup address
 
-- **The catalogue returns a fixed public projection** (`PublicTool` in `convex/tools.ts`): title, description, category, status, owner **first name**, **approximate region** and the trusted-lender badge. Never email, phone, Clerk id or address. A test serialises the catalogue and asserts none of those strings appear.
+- **Visitors get name + category only** (`tools.publicList`), as the brief asks: no owner, area, status or description. A test asserts the returned object has exactly `_id`, `name`, `category`.
+- **Signed-in users get a fixed projection** (`PublicTool` in `convex/tools.ts`): adds availability, condition, owner **first name**, **approximate area** and the trusted-lender badge. Never email, phone, Clerk id or address — a test serialises it and asserts none of those strings appear.
 - **`pickupInstructions` is projected per viewer** (`convex/lib/privacy.ts`): the owner always sees it; a borrower only while their loan is `approved` or `picked_up`. Before approval it is `null`, and after return it disappears again.
 - **Emails are read in one place** (`notifications.payloadFor` / `automation.overdueForReminders`, both internal), and only the recipient's own address goes into a webhook payload — never the counterpart's.
 - **Audit logs and server logs hold ids and action names only**, no names, emails or message bodies.
@@ -222,8 +224,12 @@ Written as *what I did → why*.
 
 ---
 
-## 4. How the two specs were merged
+## 4. Brief coverage & extras
 
-This repo follows the LendLoop prompt (roles `member`/`moderator`, states with `picked_up`/`cancelled`, private `pickupInstructions`) and adds what the take-home brief asks for: moderators see **all loans**, **suspend any listing** and grant a **Trusted Lender** badge; a **daily overdue reminder** with idempotent write-back; an **error workflow**; and a per-loan **automation activity** line in the UI.
+Everything in the take-home brief is implemented: public page with name + category only; list/edit/delete own tools (name, category, condition, description); request a date range; approve/decline; mark returned; catalogue with availability and category filter; *My listings*, *My requests*, *Incoming requests*; `admin` (remove any listing, view all loans, Trusted Lender) and `user` roles enforced in Convex; request-notification (on creation and every status change) and daily overdue-reminder workflows, HMAC in both directions, idempotent write-backs, retries and an error workflow; and the bonus automation activity on each loan.
+
+Extras beyond the brief, each small: private pickup instructions revealed only after approval, an optional "picked up" step, listing reports and loan disputes, reversible suspension next to removal, and an append-only audit log.
+
+> Roles were renamed from an earlier `member`/`moderator` draft. `users:migrateRoles` (internal, idempotent) converts existing rows; the schema still accepts the old values only so that migration can run.
 
 See [`PRODUCTION.md`](PRODUCTION.md) for what I'd change before real users.

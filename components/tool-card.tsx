@@ -1,9 +1,11 @@
 import { BadgeCheck, MapPin } from "lucide-react";
 import type { PublicTool } from "@/convex/tools";
-import { CATEGORIES, TOOL_STATUS_LABEL } from "@/convex/lib/domain";
+import { CATEGORIES, CONDITIONS, TOOL_STATUS_LABEL } from "@/convex/lib/domain";
 import { Badge } from "./ui/badge";
 
 export const categoryLabel = (value: string) => CATEGORIES.find((c) => c.value === value)?.label ?? value;
+export const conditionLabel = (value: string | null | undefined) =>
+  value ? (CONDITIONS.find((c) => c.value === value)?.label ?? value) : null;
 
 export function ToolStatusBadge({ status }: { status: PublicTool["status"] }) {
   const tone = status === "available" ? "accent" : status === "borrowed" ? "warn" : "neutral";
@@ -39,6 +41,7 @@ export function ToolCard({ tool, footer }: { tool: PublicTool; footer?: React.Re
             <MapPin className="size-3.5" aria-hidden />
             {tool.region}
           </span>
+          {tool.condition ? <span>{conditionLabel(tool.condition)}</span> : null}
           <span>up to {tool.maxLoanDays} {tool.maxLoanDays === 1 ? "day" : "days"}</span>
         </div>
         {footer}

@@ -1,6 +1,6 @@
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import type { Role } from "./domain";
+import { normalizeRole, type Role } from "./domain";
 import { fail } from "./errors";
 
 /**
@@ -15,19 +15,19 @@ export type User = Doc<"users">;
 
 // ---- Pure rules (unit-tested without a database) --------------------------
 
-const ROLE_RANK: Record<Role, number> = { member: 0, moderator: 1 };
+const ROLE_RANK: Record<Role, number> = { user: 0, admin: 1 };
 
-/** A moderator satisfies any member requirement; never the other way round. */
-export function hasRole(user: Pick<User, "role">, required: Role): boolean {
-  return ROLE_RANK[user.role] >= ROLE_RANK[required];
+/** An admin satisfies any user requirement; never the other way round. */
+export function hasRole(user: { role: string }, required: Role): boolean {
+  return ROLE_RANK[normalizeRole(user.role)] >= ROLE_RANK[required];
 }
 
 export function isOwner(user: Pick<User, "_id">, resource: { ownerId: User["_id"] }): boolean {
   return resource.ownerId === user._id;
 }
 
-export function canManage(user: Pick<User, "_id" | "role">, resource: { ownerId: User["_id"] }): boolean {
-  return isOwner(user, resource) || hasRole(user, "moderator");
+export function canManage(user: { _id: User["_id"]; role: string }, resource: { ownerId: User["_id"] }): boolean {
+  return isOwner(user, resource) || hasRole(user, "admin");
 }
 
 // ---- Context helpers -------------------------------------------------------
@@ -59,7 +59,7 @@ export async function requireRole(ctx: Ctx, role: Role): Promise<User> {
   return user;
 }
 
-export function assertOwnerOrModerator(user: User, resource: { ownerId: User["_id"] }): void {
+export function assertOwnerOrAdmin(user: User, resource: { ownerId: User["_id"] }): void {
   if (!canManage(user, resource)) fail("FORBIDDEN");
 }
 

@@ -70,10 +70,10 @@ export default function ToolsPage() {
                           </Button>
                         }
                         title="Report this listing"
-                        description="Moderators will review it. The owner won't see who reported."
+                        description="An admin will review it. The owner won't see who reported."
                         label="What's wrong with it?"
                         submitLabel="Send report"
-                        successMessage="Thanks — a moderator will take a look."
+                        successMessage="Thanks — an admin will take a look."
                         onSubmit={(reason) => report({ toolId: tool._id, reason })}
                       />
                     </div>

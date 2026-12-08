@@ -3,6 +3,7 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import { audit } from "./lib/audit";
 import { getOptionalUser } from "./lib/auth";
 import { fail } from "./lib/errors";
+import { normalizeRole } from "./lib/domain";
 import { roleValidator } from "./schema";
 
 function firstName(full: string | undefined | null): string {
@@ -12,7 +13,7 @@ function firstName(full: string | undefined | null): string {
 
 /**
  * Called by the client right after sign-in so the user row exists even if
- * the Clerk webhook has not arrived yet. Creates members only and never
+ * the Clerk webhook has not arrived yet. Creates `user` accounts only and never
  * reads or writes `role` from client input.
  */
 export const ensureCurrent = mutation({
@@ -39,7 +40,7 @@ export const ensureCurrent = mutation({
       clerkId: identity.subject,
       displayName: firstName(identity.givenName ?? identity.nickname ?? identity.name),
       email: identity.email,
-      role: "member",
+      role: "user",
       trustedLender: false,
       updatedAt: Date.now(),
     });
@@ -57,7 +58,7 @@ export const me = query({
     return {
       _id: user._id,
       displayName: user.displayName,
-      role: user.role,
+      role: normalizeRole(user.role),
       trustedLender: user.trustedLender,
     };
   },
@@ -74,8 +75,8 @@ export const upsertFromClerk = internalMutation({
   },
   handler: async (ctx, args) => {
     // publicMetadata.role is only writable from Clerk's backend/dashboard,
-    // so it is safe to trust here; anything unknown falls back to member.
-    const role = args.role === "moderator" ? "moderator" : "member";
+    // so it is safe to trust here; anything unknown falls back to user.
+    const role = args.role === "admin" ? "admin" : "user";
     const existing = await ctx.db
       .query("users")
       .withIndex("by_clerkId", (q) => q.eq("clerkId", args.clerkId))
@@ -124,8 +125,8 @@ export const anonymiseFromClerk = internalMutation({
 });
 
 /**
- * Bootstrap the first moderator from the terminal:
- *   npx convex run users:setRole '{"clerkId":"user_...","role":"moderator"}'
+ * Bootstrap the first admin from the terminal:
+ *   npx convex run users:setRole '{"clerkId":"user_...","role":"admin"}'
  * Prefer setting publicMetadata.role in Clerk; this is the fallback.
  */
 export const setRole = internalMutation({
@@ -148,5 +149,25 @@ export const contactFor = internalQuery({
     const user = await ctx.db.get(userId);
     if (!user) return null;
     return { displayName: user.displayName, email: user.email ?? null };
+  },
+});
+
+/**
+ * One-off migration after renaming roles member/moderator → user/admin.
+ * Run once per deployment (dashboard → Functions → users:migrateRoles, or
+ * `npx convex run users:migrateRoles`). Idempotent.
+ */
+export const migrateRoles = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    let changed = 0;
+    for (const user of await ctx.db.query("users").collect()) {
+      const role = normalizeRole(user.role);
+      if (role !== user.role) {
+        await ctx.db.patch(user._id, { role });
+        changed++;
+      }
+    }
+    return { changed };
   },
 });

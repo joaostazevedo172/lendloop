@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { SIGNATURE_HEADER, signPayload, TIMESTAMP_HEADER } from "./lib/hmac";
+import { recipientFor } from "./lib/loanState";
 import { automationKindValidator } from "./schema";
 
 const MAX_ATTEMPTS = 4;
@@ -23,7 +24,7 @@ export const payloadFor = internalQuery({
     const loan = await ctx.db.get(loanId);
     if (!loan) return null;
     const tool = await ctx.db.get(loan.toolId);
-    const recipientId = event === "loan.requested" ? loan.ownerId : loan.borrowerId;
+    const recipientId = recipientFor(event) === "owner" ? loan.ownerId : loan.borrowerId;
     const recipient = await ctx.db.get(recipientId);
     if (!tool || !recipient) return null;
     return {

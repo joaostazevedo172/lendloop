@@ -12,7 +12,20 @@ export const CATEGORIES = [
 ] as const;
 
 export type Category = (typeof CATEGORIES)[number]["value"];
-export type Role = "member" | "moderator";
+export type Role = "user" | "admin";
+
+/** Maps stored values (incl. pre-rename `member`/`moderator`) to the current roles. */
+export function normalizeRole(stored: string): Role {
+  return stored === "admin" || stored === "moderator" ? "admin" : "user";
+}
+
+export const CONDITIONS = [
+  { value: "new", label: "Like new" },
+  { value: "good", label: "Good" },
+  { value: "fair", label: "Fair" },
+  { value: "worn", label: "Well used" },
+] as const;
+export type Condition = (typeof CONDITIONS)[number]["value"];
 export type ToolStatus = "available" | "borrowed" | "unavailable";
 export type LoanStatus = "pending" | "approved" | "rejected" | "picked_up" | "returned" | "cancelled";
 
@@ -40,6 +53,9 @@ export const LIMITS = {
   messageMax: 300,
   maxLoanDaysMax: 60,
 } as const;
+
+/** Statuses in which a loan is "out" and can become overdue. */
+export const ACTIVE_STATUSES: readonly LoanStatus[] = ["approved", "picked_up"];
 
 /** Statuses in which a loan blocks the tool's calendar. */
 export const BLOCKING_STATUSES: readonly LoanStatus[] = ["approved", "picked_up"];

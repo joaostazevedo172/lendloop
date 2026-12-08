@@ -1,19 +1,22 @@
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import { mutation, query } from "./_generated/server";
 import { audit } from "./lib/audit";
 import { requireRole } from "./lib/auth";
+import { todayKey } from "./lib/dates";
 import { LIMITS } from "./lib/domain";
+import { isOverdue } from "./lib/loanState";
 import { fail } from "./lib/errors";
 
 /**
- * Moderator-only functions. Every handler starts with requireRole, so a
- * member calling them directly (bypassing the UI) gets FORBIDDEN.
+ * Admin-only functions. Every handler starts with requireRole(ctx, "admin"),
+ * so a regular user calling them directly (bypassing the UI) gets FORBIDDEN.
  */
 
 export const openReports = query({
   args: {},
   handler: async (ctx) => {
-    await requireRole(ctx, "moderator");
+    await requireRole(ctx, "admin");
     const reports = await ctx.db
       .query("reports")
       .withIndex("by_status", (q) => q.eq("status", "open"))
@@ -39,27 +42,62 @@ export const openReports = query({
   },
 });
 
-export const suspendedTools = query({
+/** Every listing that hasn't been removed, suspended ones first. Owner first name only. */
+export const listings = query({
   args: {},
   handler: async (ctx) => {
-    await requireRole(ctx, "moderator");
-    const tools = await ctx.db
-      .query("tools")
-      .withIndex("by_suspended_category", (q) => q.eq("suspended", true))
-      .take(100);
-    return tools.map((t) => ({
-      _id: t._id,
-      title: t.title,
-      category: t.category,
-      suspendedReason: t.suspendedReason ?? null,
-    }));
+    await requireRole(ctx, "admin");
+    const tools = await ctx.db.query("tools").order("desc").take(200);
+    const active = tools.filter((t) => t.removedAt === undefined);
+    const rows = await Promise.all(
+      active.map(async (t) => {
+        const owner = await ctx.db.get(t.ownerId);
+        return {
+          _id: t._id,
+          title: t.title,
+          category: t.category,
+          status: t.status,
+          suspended: t.suspended,
+          suspendedReason: t.suspendedReason ?? null,
+          owner: owner?.displayName ?? "Neighbour",
+        };
+      }),
+    );
+    return rows.sort((x, y) => Number(y.suspended) - Number(x.suspended));
+  },
+});
+
+/**
+ * Remove any listing (brief: "admin can remove any listing"). Soft delete so
+ * loan history survives; open requests are cancelled and the tool is hidden.
+ */
+export const removeListing = mutation({
+  args: { toolId: v.id("tools"), reason: v.string() },
+  handler: async (ctx, { toolId, reason }) => {
+    const admin = await requireRole(ctx, "admin");
+    const tool = await ctx.db.get(toolId);
+    if (!tool || tool.removedAt !== undefined) fail("NOT_FOUND");
+    const text = reason.trim().slice(0, LIMITS.reasonMax);
+    if (text.length < 3) fail("INVALID_ARGUMENT", "Give a reason for removing the listing.");
+    for (const status of ["pending", "approved"] as const) {
+      const open = await ctx.db
+        .query("loans")
+        .withIndex("by_tool_status", (q) => q.eq("toolId", toolId).eq("status", status))
+        .collect();
+      for (const loan of open) {
+        await ctx.db.patch(loan._id, { status: "cancelled", updatedAt: Date.now() });
+        await ctx.scheduler.runAfter(0, internal.notifications.send, { loanId: loan._id, event: "loan.cancelled", attempt: 1 });
+      }
+    }
+    await ctx.db.patch(toolId, { removedAt: Date.now(), status: "unavailable", suspended: true, suspendedReason: text });
+    await audit(ctx, { actor: "user", actorId: admin._id, action: "tool.removed_by_admin", entity: "tool", entityId: toolId });
   },
 });
 
 export const setSuspended = mutation({
   args: { toolId: v.id("tools"), suspended: v.boolean(), reason: v.optional(v.string()) },
   handler: async (ctx, { toolId, suspended, reason }) => {
-    const mod = await requireRole(ctx, "moderator");
+    const admin = await requireRole(ctx, "admin");
     const tool = await ctx.db.get(toolId);
     if (!tool) fail("NOT_FOUND");
     const text = reason?.trim().slice(0, LIMITS.reasonMax);
@@ -67,7 +105,7 @@ export const setSuspended = mutation({
     await ctx.db.patch(toolId, { suspended, suspendedReason: suspended ? text : undefined });
     await audit(ctx, {
       actor: "user",
-      actorId: mod._id,
+      actorId: admin._id,
       action: suspended ? "tool.suspended" : "tool.reinstated",
       entity: "tool",
       entityId: toolId,
@@ -78,14 +116,14 @@ export const setSuspended = mutation({
 export const resolveReport = mutation({
   args: { reportId: v.id("reports"), resolution: v.string() },
   handler: async (ctx, { reportId, resolution }) => {
-    const mod = await requireRole(ctx, "moderator");
+    const admin = await requireRole(ctx, "admin");
     const report = await ctx.db.get(reportId);
     if (!report) fail("NOT_FOUND");
     if (report.status === "resolved") fail("CONFLICT", "This report is already resolved.");
     const text = resolution.trim();
     if (text.length < 3 || text.length > LIMITS.reasonMax) fail("INVALID_ARGUMENT", "Describe the resolution.");
-    await ctx.db.patch(reportId, { status: "resolved", resolution: text, resolvedBy: mod._id });
-    await audit(ctx, { actor: "user", actorId: mod._id, action: "report.resolved", entity: "report", entityId: reportId });
+    await ctx.db.patch(reportId, { status: "resolved", resolution: text, resolvedBy: admin._id });
+    await audit(ctx, { actor: "user", actorId: admin._id, action: "report.resolved", entity: "report", entityId: reportId });
   },
 });
 
@@ -93,7 +131,7 @@ export const resolveReport = mutation({
 export const allLoans = query({
   args: {},
   handler: async (ctx) => {
-    await requireRole(ctx, "moderator");
+    await requireRole(ctx, "admin");
     const loans = await ctx.db.query("loans").order("desc").take(100);
     return await Promise.all(
       loans.map(async (loan) => {
@@ -107,7 +145,7 @@ export const allLoans = query({
           status: loan.status,
           startDate: loan.startDate,
           endDate: loan.endDate,
-          overdue: loan.overdueAt !== undefined,
+          overdue: isOverdue(loan, todayKey()),
           tool: tool?.title ?? "—",
           owner: owner ? { _id: owner._id, displayName: owner.displayName, trustedLender: owner.trustedLender } : null,
           borrower: borrower?.displayName ?? "—",
@@ -120,13 +158,13 @@ export const allLoans = query({
 export const setTrustedLender = mutation({
   args: { userId: v.id("users"), trusted: v.boolean() },
   handler: async (ctx, { userId, trusted }) => {
-    const mod = await requireRole(ctx, "moderator");
+    const admin = await requireRole(ctx, "admin");
     const user = await ctx.db.get(userId);
     if (!user) fail("NOT_FOUND");
     await ctx.db.patch(userId, { trustedLender: trusted, updatedAt: Date.now() });
     await audit(ctx, {
       actor: "user",
-      actorId: mod._id,
+      actorId: admin._id,
       action: trusted ? "user.trusted" : "user.untrusted",
       entity: "user",
       entityId: userId,
@@ -137,7 +175,7 @@ export const setTrustedLender = mutation({
 export const auditLog = query({
   args: {},
   handler: async (ctx) => {
-    await requireRole(ctx, "moderator");
+    await requireRole(ctx, "admin");
     const logs = await ctx.db.query("auditLogs").withIndex("by_at").order("desc").take(50);
     return await Promise.all(
       logs.map(async (l) => {

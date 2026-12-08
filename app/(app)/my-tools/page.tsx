@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "convex/react";
 import { BadgeCheck, Lock, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { categoryLabel, ToolStatusBadge } from "@/components/tool-card";
+import { categoryLabel, conditionLabel, ToolStatusBadge } from "@/components/tool-card";
 import { ToolFormDialog } from "@/components/tool-form-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -39,10 +39,11 @@ function ToolRow({ tool }: { tool: Doc<"tools"> }) {
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-semibold tracking-[-0.01em]">{tool.title}</h2>
             <ToolStatusBadge status={tool.status} />
-            {tool.suspended ? <Badge tone="danger">Suspended by a moderator</Badge> : null}
+            {tool.suspended ? <Badge tone="danger">Suspended by an admin</Badge> : null}
           </div>
           <p className="mt-1 text-sm text-muted">
-            {categoryLabel(tool.category)} · {tool.region} · up to {tool.maxLoanDays} days
+            {categoryLabel(tool.category)}
+            {tool.condition ? ` · ${conditionLabel(tool.condition)}` : ""} · {tool.region} · up to {tool.maxLoanDays} days
           </p>
           {tool.suspendedReason ? <p className="mt-2 text-sm text-danger">Reason: {tool.suspendedReason}</p> : null}
           <p className="mt-3 flex items-start gap-1.5 text-[13px] text-muted">

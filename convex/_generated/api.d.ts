@@ -9,7 +9,8 @@
    */
   
   import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server";
-  import type * as automation from "../automation.js";
+  import type * as admin from "../admin.js";
+import type * as automation from "../automation.js";
 import type * as http from "../http.js";
 import type * as lib_audit from "../lib/audit.js";
 import type * as lib_auth from "../lib/auth.js";
@@ -20,7 +21,6 @@ import type * as lib_hmac from "../lib/hmac.js";
 import type * as lib_loanState from "../lib/loanState.js";
 import type * as lib_privacy from "../lib/privacy.js";
 import type * as loans from "../loans.js";
-import type * as moderation from "../moderation.js";
 import type * as notifications from "../notifications.js";
 import type * as tools from "../tools.js";
 import type * as users from "../users.js";
@@ -34,7 +34,8 @@ import type * as users from "../users.js";
    * ```
    */
   declare const fullApi: ApiFromModules<{
-    "automation": typeof automation,
+    "admin": typeof admin,
+"automation": typeof automation,
 "http": typeof http,
 "lib/audit": typeof lib_audit,
 "lib/auth": typeof lib_auth,
@@ -45,7 +46,6 @@ import type * as users from "../users.js";
 "lib/loanState": typeof lib_loanState,
 "lib/privacy": typeof lib_privacy,
 "loans": typeof loans,
-"moderation": typeof moderation,
 "notifications": typeof notifications,
 "tools": typeof tools,
 "users": typeof users,

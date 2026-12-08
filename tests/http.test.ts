@@ -28,6 +28,7 @@ async function seedPickedUpLoan() {
     title: "Escada 6 degraus",
     description: "",
     category: "ladders",
+    condition: "good",
     maxLoanDays: 5,
     pickupInstructions: "Portaria do prédio azul",
     region: "Vila Romana",

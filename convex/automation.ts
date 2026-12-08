@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { audit } from "./lib/audit";
 import { isIsoDate, todayKey } from "./lib/dates";
+import { ACTIVE_STATUSES } from "./lib/domain";
 import { MAX_SKEW_SECONDS } from "./lib/hmac";
 
 /**
@@ -14,10 +15,15 @@ export const overdueForReminders = internalQuery({
   args: {},
   handler: async (ctx) => {
     const today = todayKey();
-    const loans = await ctx.db
-      .query("loans")
-      .withIndex("by_status_endDate", (q) => q.eq("status", "picked_up").lt("endDate", today))
-      .take(200);
+    const loans = [];
+    for (const status of ACTIVE_STATUSES) {
+      loans.push(
+        ...(await ctx.db
+          .query("loans")
+          .withIndex("by_status_endDate", (q) => q.eq("status", status).lt("endDate", today))
+          .take(200)),
+      );
+    }
     const items = await Promise.all(
       loans.map(async (loan) => {
         const tool = await ctx.db.get(loan.toolId);
@@ -72,7 +78,7 @@ export const markOverdue = internalMutation({
   handler: async (ctx, { loanId }) => {
     const loan = await ctx.db.get(loanId);
     if (!loan) return { ok: false as const, error: "NOT_FOUND" };
-    if (loan.status !== "picked_up") return { ok: false as const, error: "NOT_ACTIVE" };
+    if (!ACTIVE_STATUSES.includes(loan.status)) return { ok: false as const, error: "NOT_ACTIVE" };
     if (loan.overdueAt !== undefined) return { ok: true as const, duplicate: true };
     await ctx.db.patch(loanId, { overdueAt: Date.now() });
     await ctx.db.insert("automationEvents", { loanId, kind: "marked_overdue", event: "loan.overdue", at: Date.now() });

@@ -5,7 +5,21 @@ import { v } from "convex/values";
  * Shared validators. Exported so functions and the UI derive their types
  * from one place instead of duplicating string unions.
  */
-export const roleValidator = v.union(v.literal("member"), v.literal("moderator"));
+export const roleValidator = v.union(v.literal("user"), v.literal("admin"));
+
+/**
+ * Stored role. `member`/`moderator` are pre-rename values kept only so the
+ * migration (users:migrateRoles) can run; code always normalises with
+ * normalizeRole() and only ever writes `user`/`admin`.
+ */
+export const storedRoleValidator = v.union(roleValidator, v.literal("member"), v.literal("moderator"));
+
+export const conditionValidator = v.union(
+  v.literal("new"),
+  v.literal("good"),
+  v.literal("fair"),
+  v.literal("worn"),
+);
 
 export const categoryValidator = v.union(
   v.literal("power_tools"),
@@ -43,14 +57,14 @@ export default defineSchema({
   /**
    * Mirror of Clerk users. `email` is private: it is only ever read by
    * internal functions that build a notification for that same user.
-   * `role` is written only by the signed Clerk webhook (from
+   * `role` (user | admin) is written only by the signed Clerk webhook (from
    * publicMetadata.role) or by an internal CLI mutation — never by a client.
    */
   users: defineTable({
     clerkId: v.string(),
     displayName: v.string(), // first name / nickname only
     email: v.optional(v.string()),
-    role: roleValidator,
+    role: storedRoleValidator,
     trustedLender: v.boolean(),
     updatedAt: v.number(),
   }).index("by_clerkId", ["clerkId"]),
@@ -60,6 +74,7 @@ export default defineSchema({
     title: v.string(),
     description: v.string(),
     category: categoryValidator,
+    condition: v.optional(conditionValidator), // optional only for listings created before it existed
     imageUrl: v.optional(v.string()),
     maxLoanDays: v.number(),
     /** Exact address / handover notes. Never returned by catalogue queries. */
@@ -96,7 +111,7 @@ export default defineSchema({
     .index("by_owner", ["ownerId"])
     .index("by_status_endDate", ["status", "endDate"]),
 
-  /** Reports on listings and disputes on loans, resolved by moderators. */
+  /** Reports on listings and disputes on loans, resolved by admins. */
   reports: defineTable({
     kind: v.union(v.literal("listing"), v.literal("dispute")),
     toolId: v.id("tools"),

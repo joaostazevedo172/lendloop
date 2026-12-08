@@ -32,10 +32,10 @@ function NavLink({ href, label }: { href: string; label: string }) {
   );
 }
 
-function ModeratorLink() {
+function AdminLink() {
   const me = useQuery(api.users.me);
-  if (me?.role !== "moderator") return null;
-  return <NavLink href="/moderation" label="Moderation" />;
+  if (me?.role !== "admin") return null;
+  return <NavLink href="/admin" label="Admin" />;
 }
 
 export function SiteHeader() {
@@ -54,7 +54,7 @@ export function SiteHeader() {
             {LINKS.map((l) => (
               <NavLink key={l.href} {...l} />
             ))}
-            <ModeratorLink />
+            <AdminLink />
           </nav>
           <UserButton />
         </Authenticated>

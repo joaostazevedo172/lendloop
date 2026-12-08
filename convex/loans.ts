@@ -7,7 +7,7 @@ import { requireUser } from "./lib/auth";
 import { rangesOverlap, todayKey, validateLoanRange } from "./lib/dates";
 import { BLOCKING_STATUSES, LIMITS } from "./lib/domain";
 import { fail } from "./lib/errors";
-import { allowedActions, nextStatus, NOTIFIED_ACTIONS, type LoanAction } from "./lib/loanState";
+import { allowedActions, isOverdue as overdueRule, nextStatus, NOTIFIED_ACTIONS, type LoanAction } from "./lib/loanState";
 import { pickupInstructionsFor } from "./lib/privacy";
 
 const RANGE_MESSAGES = {
@@ -141,7 +141,7 @@ async function automationFor(ctx: QueryCtx, loanId: Id<"loans">) {
 }
 
 function isOverdue(loan: Doc<"loans">): boolean {
-  return loan.status === "picked_up" && (loan.overdueAt !== undefined || loan.endDate < todayKey());
+  return overdueRule(loan, todayKey());
 }
 
 /** Loans I asked for. Pickup instructions appear only once approved. */
@@ -206,7 +206,7 @@ export const incoming = query({
   },
 });
 
-/** Either party can escalate a loan to the moderators. */
+/** Either party can escalate a loan to the admins. */
 export const openDispute = mutation({
   args: { loanId: v.id("loans"), reason: v.string() },
   handler: async (ctx, { loanId, reason }) => {

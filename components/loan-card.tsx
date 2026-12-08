@@ -146,10 +146,10 @@ export function LoanCard({ loan, role }: { loan: LoanView; role: "owner" | "borr
           <ReasonDialog
             trigger={<button className="underline underline-offset-2 hover:text-fg">Report a problem</button>}
             title="Report a problem with this loan"
-            description="A moderator will review it and get in touch with both sides."
+            description="An admin will review it and get in touch with both sides."
             label="What happened?"
-            submitLabel="Send to moderators"
-            successMessage="Sent to the moderators."
+            submitLabel="Send to admins"
+            successMessage="Sent to the admins."
             onSubmit={(reason) => openDispute({ loanId: loan._id, reason })}
           />
         ) : null}
