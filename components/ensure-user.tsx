@@ -17,10 +17,13 @@ export function EnsureUser({ children }: { children: React.ReactNode }) {
   const started = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Once per page load: creates the user row, or refreshes name/email from the token.
   useEffect(() => {
-    if (!isAuthenticated || me !== null || started.current) return;
+    if (!isAuthenticated || me === undefined || started.current) return;
     started.current = true;
-    ensure({}).catch((e) => setError(errorMessage(e)));
+    ensure({}).catch((e) => {
+      if (me === null) setError(errorMessage(e));
+    });
   }, [isAuthenticated, me, ensure]);
 
   if (error) return <ErrorState message={error} onRetry={() => location.reload()} />;

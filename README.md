@@ -124,11 +124,15 @@ Leave it running; it pushes functions and regenerates `convex/_generated` on eve
    ```bash
    npx convex env set CLERK_JWT_ISSUER_DOMAIN https://<your-app>.clerk.accounts.dev
    ```
-3. **Webhooks → Add endpoint**: `https://<deployment>.convex.site/webhooks/clerk`, events `user.created`, `user.updated`, `user.deleted`. Copy the signing secret:
+3. **Sessions → Customize session token** → add the claims Convex reads for the display name and notification email (Clerk's native Convex token carries neither by default):
+   ```json
+   { "given_name": "{{user.first_name}}", "email": "{{user.primary_email_address}}" }
+   ```
+4. **Webhooks → Add endpoint**: `https://<deployment>.convex.site/webhooks/clerk`, events `user.created`, `user.updated`, `user.deleted`. Copy the signing secret:
    ```bash
    npx convex env set CLERK_WEBHOOK_SECRET whsec_...
    ```
-4. **Make yourself a moderator**: in Clerk → Users → (you) → Metadata, set public metadata to `{ "role": "moderator" }`. The webhook syncs it. Without the webhook configured you can use the internal fallback:
+5. **Make yourself a moderator**: in Clerk → Users → (you) → Metadata, set public metadata to `{ "role": "moderator" }`. The webhook syncs it. Without the webhook configured you can use the internal fallback:
    ```bash
    npx convex run users:setRole '{"clerkId":"user_...","role":"moderator"}'
    ```

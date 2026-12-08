@@ -24,7 +24,16 @@ export const ensureCurrent = mutation({
       .query("users")
       .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
       .unique();
-    if (existing) return existing._id;
+    if (existing) {
+      // Refresh name/email from the verified JWT when the token carries them
+      // (see README: Clerk session-token claims). Role is never touched here.
+      const name = identity.givenName ?? identity.nickname ?? identity.name;
+      const patch: { displayName?: string; email?: string; updatedAt?: number } = {};
+      if (name && firstName(name) !== existing.displayName) patch.displayName = firstName(name);
+      if (identity.email && identity.email !== existing.email) patch.email = identity.email;
+      if (Object.keys(patch).length) await ctx.db.patch(existing._id, { ...patch, updatedAt: Date.now() });
+      return existing._id;
+    }
 
     const id = await ctx.db.insert("users", {
       clerkId: identity.subject,
