@@ -1,0 +1,431 @@
+{
+  "name": "LendLoop – Loan events & overdue reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## LendLoop automations\n**1. Loan events** (Convex → n8n): verifies HMAC + 5-min window, then notifies the one person concerned.\n\n**2. Daily overdue reminders** (n8n → Convex): signed request for overdue loans, sends reminders, writes back idempotently.\n\nSecrets come from env vars (`N8N_WEBHOOK_SECRET`, `CONVEX_SITE_URL`) — nothing secret is stored in this file.\nSet **Settings → Error workflow** to *LendLoop – Error handler*.",
+        "height": 260,
+        "width": 520
+      },
+      "id": "be2dada3-3bf8-5f6b-a3d0-7b3360d44383",
+      "name": "Sticky: Read me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -380
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "f03e648e-7e99-5650-b43a-0f6304f10412",
+      "name": "Convex loan event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "lendloop-events"
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Verifies X-LendLoop-Signature on the incoming Convex event.\n// 1) timestamp within 5 minutes  2) HMAC-SHA256 over `${timestamp}.${rawBody}`\n// 3) constant-time comparison with crypto.timingSafeEqual.\nconst crypto = require('crypto');\nconst secret = $env.N8N_WEBHOOK_SECRET;\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst timestamp = headers['x-lendloop-timestamp'];\nconst provided = String(headers['x-lendloop-signature'] || '').replace(/^sha256=/, '');\n\nlet rawBody;\nif (item.binary && item.binary.data) {\n  rawBody = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n} else {\n  rawBody = JSON.stringify(item.json.body); // Convex sends compact JSON\n}\n\nlet valid = false;\nlet reason = 'ok';\nconst now = Math.floor(Date.now() / 1000);\nif (!secret || !timestamp || !provided) reason = 'missing';\nelse if (!/^\\d+$/.test(timestamp) || Math.abs(now - Number(timestamp)) > 300) reason = 'expired';\nelse {\n  const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\n  const a = Buffer.from(expected, 'hex');\n  const b = Buffer.from(provided, 'hex');\n  valid = a.length === b.length && crypto.timingSafeEqual(a, b);\n  if (!valid) reason = 'bad_signature';\n}\n\nlet body = {};\ntry { body = JSON.parse(rawBody); } catch (e) { valid = false; reason = 'bad_json'; }\n// Never log the body: it contains an email address.\nreturn [{ json: { valid, reason, event: body } }];\n"
+      },
+      "id": "38807b81-06fb-587c-a584-b2fb4499a77e",
+      "name": "Verify HMAC + timestamp",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "15fd06bc-837c-51be-8fbc-bdd85e84b922",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// MOCK delivery. Replace this node with Send Email / Slack / Discord.\n// Only first name + email + tool + dates are available here, by design.\nconst e = $json.event;\nconst subjects = {\n  'loan.requested': `${e.recipient.firstName}, someone wants to borrow your ${e.tool.title}`,\n  'loan.approved': `Good news: your request for ${e.tool.title} was approved`,\n  'loan.rejected': `Your request for ${e.tool.title} was declined`,\n  'loan.returned': `${e.tool.title} has been returned — thanks!`,\n};\nreturn [{ json: {\n  channel: 'mock-email',\n  to: e.recipient.email,\n  subject: subjects[e.event] || `LendLoop update: ${e.event}`,\n  loanId: e.loanId,\n  dates: `${e.startDate} → ${e.endDate}`,\n} }];\n"
+      },
+      "id": "97858fa5-4a40-5ffc-9737-63e1056c6e3e",
+      "name": "Compose notification (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "0b202c94-a6a3-5c11-b765-aa783c3b82b4",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: 'invalid_signature' } }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "bda8c028-7c75-50be-8940-daa41d0687a4",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "5577995e-db83-5dff-ae13-23861c2c3f88",
+      "name": "Every day 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Signs a JSON body for Convex: HMAC-SHA256 of `${timestamp}.${rawBody}`.\n// Requires NODE_FUNCTION_ALLOW_BUILTIN=crypto (see docker-compose.yml).\nconst crypto = require('crypto');\nfunction sign(bodyObj) {\n  const secret = $env.N8N_WEBHOOK_SECRET;\n  if (!secret) throw new Error('N8N_WEBHOOK_SECRET is not set');\n  const rawBody = JSON.stringify(bodyObj);\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\n  return { rawBody, timestamp, signature };\n}\n\nreturn [{ json: sign({ type: 'overdue.list' }) }];\n"
+      },
+      "id": "0bdea842-f125-5905-adf5-aaffaffdfc2a",
+      "name": "Sign overdue.list",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/webhooks/n8n",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "18843838-406f-5909-a059-82a23da6e273",
+      "name": "Fetch overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// One item per overdue loan.\nconst { dateKey, items } = $json;\nreturn (items || []).map((it) => ({ json: { ...it, dateKey } }));\n"
+      },
+      "id": "e6eea529-c930-5b10-acea-5eff06a32384",
+      "name": "One item per loan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// MOCK reminder. Replace with Send Email. Then sign the two write-backs.\n\n// Signs a JSON body for Convex: HMAC-SHA256 of `${timestamp}.${rawBody}`.\n// Requires NODE_FUNCTION_ALLOW_BUILTIN=crypto (see docker-compose.yml).\nconst crypto = require('crypto');\nfunction sign(bodyObj) {\n  const secret = $env.N8N_WEBHOOK_SECRET;\n  if (!secret) throw new Error('N8N_WEBHOOK_SECRET is not set');\n  const rawBody = JSON.stringify(bodyObj);\n  const timestamp = String(Math.floor(Date.now() / 1000));\n  const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');\n  return { rawBody, timestamp, signature };\n}\n\nconst out = [];\nfor (const item of $input.all()) {\n  const r = item.json;\n  const sent = true; // set from the real email node's result\n  out.push({ json: {\n    loanId: r.loanId,\n    reminder: { to: r.borrower.email, subject: `Reminder: please return ${r.toolTitle} (due ${r.endDate})` },\n    recorded: sign({ type: 'reminder.recorded', loanId: r.loanId, dateKey: r.dateKey, status: sent ? 'sent' : 'failed' }),\n    overdue: sign({ type: 'loan.overdue', loanId: r.loanId }),\n  } });\n}\nreturn out;\n"
+      },
+      "id": "db9d37c2-bd47-5c29-96e5-9d5dcee834b0",
+      "name": "Send reminder (mock) + sign write-backs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/webhooks/n8n",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.recorded.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.recorded.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.recorded.rawBody }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "34a65d08-526b-559f-afa1-a84b7c3c0566",
+      "name": "Record reminder (idempotent)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        320
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/webhooks/n8n",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.overdue.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.overdue.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.overdue.rawBody }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "c4fb1ba1-0b96-506e-b9a8-ff5a9e42ea46",
+      "name": "Flag overdue (idempotent)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        500
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    }
+  ],
+  "connections": {
+    "Convex loan event": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC + timestamp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC + timestamp": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Compose notification (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose notification (mock)": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every day 09:00": {
+      "main": [
+        [
+          {
+            "node": "Sign overdue.list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign overdue.list": {
+      "main": [
+        [
+          {
+            "node": "Fetch overdue loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch overdue loans": {
+      "main": [
+        [
+          {
+            "node": "One item per loan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per loan": {
+      "main": [
+        [
+          {
+            "node": "Send reminder (mock) + sign write-backs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder (mock) + sign write-backs": {
+      "main": [
+        [
+          {
+            "node": "Record reminder (idempotent)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Flag overdue (idempotent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "tags": []
+}

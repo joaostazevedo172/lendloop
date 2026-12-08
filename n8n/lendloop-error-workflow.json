@@ -1,0 +1,71 @@
+{
+  "name": "LendLoop – Error handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "dfb4571f-04ad-5c83-a88c-f13c34d6b07a",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\n// Runs whenever a LendLoop workflow fails (after node retries are exhausted).\n// Logs ids only — never payloads, which can contain emails.\nconst e = $json;\nreturn [{ json: {\n  alert: 'LendLoop automation failed',\n  workflow: e.workflow?.name,\n  executionId: e.execution?.id,\n  failedNode: e.execution?.lastNodeExecuted,\n  message: e.execution?.error?.message,\n  at: new Date().toISOString(),\n} }];\n"
+      },
+      "id": "c658c1b3-1447-5106-aebd-d2e7306dd972",
+      "name": "Build alert (ids only)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "7acea8d3-f3e8-5d10-89b4-197800caa12a",
+      "name": "Send alert (mock)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        440,
+        0
+      ],
+      "notes": "Replace with Slack / email to the maintainer."
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build alert (ids only)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build alert (ids only)": {
+      "main": [
+        [
+          {
+            "node": "Send alert (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}
