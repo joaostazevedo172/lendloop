@@ -120,7 +120,7 @@ Leave it running; it pushes functions and regenerates `convex/_generated` on eve
 ### 2.2 Clerk
 
 1. Create an application in the Clerk dashboard and copy the **Publishable** and **Secret** keys into `.env.local`.
-2. Open **Integrations → Convex** and activate it. Copy the **Frontend API URL**, then:
+2. Open **Integrations → Convex** and activate it (this creates the `convex` JWT template; without it signed-in pages show "couldn't connect your account"). Copy the **Frontend API URL**, then:
    ```bash
    npx convex env set CLERK_JWT_ISSUER_DOMAIN https://<your-app>.clerk.accounts.dev
    ```

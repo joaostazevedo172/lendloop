@@ -24,6 +24,16 @@ export function EnsureUser({ children }: { children: React.ReactNode }) {
   }, [isAuthenticated, me, ensure]);
 
   if (error) return <ErrorState message={error} onRetry={() => location.reload()} />;
-  if (isLoading || !isAuthenticated || !me) return <ListSkeleton />;
+  // Signed in with Clerk (the server layout checked) but Convex rejected the
+  // token: usually the Clerk "Convex" integration / JWT template is missing or
+  // CLERK_JWT_ISSUER_DOMAIN doesn't match. Say so instead of spinning forever.
+  if (!isLoading && !isAuthenticated)
+    return (
+      <ErrorState
+        message="You're signed in, but we couldn't connect your account to LendLoop's database. Please try again in a moment."
+        onRetry={() => location.reload()}
+      />
+    );
+  if (isLoading || !me) return <ListSkeleton />;
   return <>{children}</>;
 }
