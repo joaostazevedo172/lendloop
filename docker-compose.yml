@@ -1,4 +1,8 @@
-# Local n8n for LendLoop. Start with:  docker compose up -d   → http://localhost:5678
+# Local n8n for LendLoop.
+#   docker compose up -d                     → n8n only, http://localhost:5678
+#   docker compose --profile tunnel up -d    → n8n + a public HTTPS tunnel so the
+#                                              Convex cloud can reach it
+#   docker compose logs tunnel | grep trycloudflare   → the public URL
 # Secrets are read from .env (never committed). See README → "Configure n8n".
 services:
   n8n:
@@ -21,6 +25,16 @@ services:
       - N8N_SECURE_COOKIE=false # local http only; keep true behind HTTPS
     volumes:
       - n8n_data:/home/node/.n8n
+
+  # Quick Cloudflare tunnel (no account needed). The URL changes on every
+  # restart; update N8N_WEBHOOK_URL in Convex when it does.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://n8n:5678
+    depends_on:
+      - n8n
 
 volumes:
   n8n_data:
